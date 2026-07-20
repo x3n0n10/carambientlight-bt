@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("app.cash.paparazzi")
 }
 
 /**
@@ -103,6 +104,16 @@ android {
     }
 }
 
+configurations.all {
+    resolutionStrategy {
+        // Without this, the Guava version Paparazzi's dependencies pull in transitively
+        // conflicts with another copy on the classpath and throws IllegalAccessError/
+        // NoClassDefFoundError at test-run time. Forcing a single resolved version fixes
+        // it; re-check this pin if Paparazzi is ever upgraded.
+        force("com.google.guava:guava:31.1-jre")
+    }
+}
+
 dependencies {
     implementation(project(":protocol"))
 
@@ -123,4 +134,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
 }

@@ -16,6 +16,16 @@ this project reverse-engineered it by decompiling the official Android app's byt
 still assumptions - **this has not yet been tested against real hardware**, only built and
 statically verified (see the build-status note below).
 
+## Screenshots
+
+Real renders of the actual Compose UI (via [Paparazzi](https://github.com/cashapp/paparazzi),
+not mockups) — see [Regenerating screenshots](#regenerating-screenshots) below for how to
+reproduce/update these.
+
+| Connect (devices found) | Control (light) | Control (dark) |
+|---|---|---|
+| ![](app/src/test/snapshots/images/dev.x3n0n10.carambientlight_ScreenshotTest_connectScreen_withDiscoveredDevices.png) | ![](app/src/test/snapshots/images/dev.x3n0n10.carambientlight_ScreenshotTest_controlScreen_lightTheme.png) | ![](app/src/test/snapshots/images/dev.x3n0n10.carambientlight_ScreenshotTest_controlScreen_darkTheme.png) |
+
 ## Project layout
 
 - **`:protocol`** — pure Kotlin/JVM module with no Android dependency. Contains
@@ -23,17 +33,31 @@ statically verified (see the build-status note below).
   from the official app, plus unit tests. Buildable and testable with plain Gradle + Maven
   Central; no Android SDK required.
 - **`:app`** — the Android application: Compose UI, a BLE (GATT) transport, and a small
-  ViewModel wiring the two together.
+  ViewModel wiring the two together. Also has
+  [Paparazzi](https://github.com/cashapp/paparazzi) screenshot tests
+  (`app/src/test/kotlin/.../ScreenshotTest.kt`) that render key screens headlessly (no
+  emulator needed) and compare against the golden images above on every CI run.
 
 ## Building
 
 ```
-./gradlew :protocol:test          # pure-JVM protocol logic + tests, no Android SDK needed
-./gradlew :app:assembleDebug      # needs the Android SDK + Google's Maven repo
+./gradlew :protocol:test              # pure-JVM protocol logic + tests, no Android SDK needed
+./gradlew :app:assembleDebug          # needs the Android SDK + Google's Maven repo
+./gradlew :app:verifyPaparazziDebug   # screenshot regression tests, needs the Android SDK
 ```
 
 Every push and PR also runs in [GitHub Actions](.github/workflows/build.yml), which builds a
 debug APK you can download from the run's Artifacts tab without building locally at all.
+
+### Regenerating screenshots
+
+After a UI change, update the golden images with:
+
+```
+./gradlew :app:recordPaparazziDebug
+```
+
+and commit the changed PNGs under `app/src/test/snapshots/images/`.
 
 ### Building a release APK
 
@@ -79,13 +103,13 @@ Open the project root in Android Studio (Koala or newer) and it will pick up bot
 automatically. `:app` needs `compileSdk 34` / a recent Android SDK installed via Android
 Studio's SDK Manager.
 
-> **Build status:** `./gradlew :protocol:test`, `./gradlew :app:assembleDebug`, and
-> `./gradlew :app:assembleRelease` have all been run end-to-end against a real Android SDK
-> (platform 34 / build-tools 34.0.0) and pass, and the resulting APKs were inspected with
-> `aapt dump badging` to confirm the package name, permissions, and min/target SDK. It has
-> **not** been installed on a device or connected to real hardware yet, so functional
-> behaviour (scanning, connecting, the actual over-the-air command/status round trip, and
-> the flagged protocol assumptions above) is still unverified.
+> **Build status:** `./gradlew :protocol:test`, `./gradlew :app:assembleDebug`,
+> `./gradlew :app:assembleRelease`, and `./gradlew :app:verifyPaparazziDebug` have all been
+> run end-to-end against a real Android SDK (platform 34 / build-tools 34.0.0) and pass, and
+> the resulting APKs were inspected with `aapt dump badging` to confirm the package name,
+> permissions, and min/target SDK. It has **not** been installed on a device or connected to
+> real hardware yet, so functional behaviour (scanning, connecting, the actual over-the-air
+> command/status round trip, and the flagged protocol assumptions above) is still unverified.
 
 ## Using the app
 

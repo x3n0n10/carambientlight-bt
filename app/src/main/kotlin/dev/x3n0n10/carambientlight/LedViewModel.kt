@@ -1,0 +1,187 @@
+package dev.x3n0n10.carambientlight
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.x3n0n10.carambientlight.ble.LedBleManager
+import dev.x3n0n10.carambientlight.ble.LedConnectionState
+import dev.x3n0n10.carambientlight.ble.LedDevice
+import dev.x3n0n10.carambientlight.protocol.LedProtocol
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class LedUiState(
+    val connection: LedConnectionState = LedConnectionState.Idle,
+    val discoveredDevices: List<LedDevice> = emptyList(),
+    val isScanning: Boolean = false,
+    /** True while [connection] is [LedConnectionState.Connecting] as a result of
+     *  auto-connecting to the last-used device, as opposed to a device the user just
+     *  tapped - lets the UI offer a way to cancel it, unlike a manual connect attempt. */
+    val isAutoConnecting: Boolean = false,
+    /** Address of the device auto-connect will try next launch, or null if none is
+     *  remembered. Kept in UI state (rather than read straight from prefs) so the
+     *  connect screen's "forget device" affordance can reactively show/hide itself. */
+    val rememberedDeviceAddress: String? = null,
+    val power: Boolean = true,
+    val selectedZone: String = LedProtocol.ZONE_1,
+    val zoneColors: Map<String, Triple<Int, Int, Int>> = LedProtocol.ZONES.associateWith { Triple(255, 255, 255) },
+    val brightness: Int = 100,
+    val speed: Int = 50,
+    val selectedEffect: Int? = null,
+    /** Wall-clock time of the last status notification the device sent us, or null if
+     *  none yet this session - purely informational (this app never gates editing on
+     *  it, unlike a device where blindly overwriting real state would be destructive). */
+    val lastSyncedAtMillis: Long? = null,
+) {
+    val isConnected: Boolean get() = connection is LedConnectionState.Connected
+    val selectedZoneColor: Triple<Int, Int, Int> get() = zoneColors.getValue(selectedZone)
+}
+
+class LedViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val ble = LedBleManager(application)
+    private val prefs = LedPrefs(application)
+
+    /** Auto-connect is attempted at most once per foreground session - once the user
+     *  cancels it, or connects/switches manually, it should stay out of the way until
+     *  the app is reopened, not keep retrying. */
+    private var autoConnectSuppressed = false
+
+    private val _ui = MutableStateFlow(LedUiState(rememberedDeviceAddress = prefs.lastDeviceAddress))
+    val ui: StateFlow<LedUiState> = _ui.asStateFlow()
+
+    val isBluetoothAvailable: Boolean get() = ble.isBluetoothAvailable
+    val isBluetoothEnabled: Boolean get() = ble.isBluetoothEnabled
+
+    init {
+        viewModelScope.launch {
+            ble.state.collect { connection ->
+                _ui.update {
+                    it.copy(
+                        connection = connection,
+                        isAutoConnecting = connection is LedConnectionState.Connecting && it.isAutoConnecting,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            ble.discoveredDevices.collect { devices -> _ui.update { it.copy(discoveredDevices = devices) } }
+        }
+        viewModelScope.launch {
+            ble.isScanning.collect { scanning -> _ui.update { it.copy(isScanning = scanning) } }
+        }
+        viewModelScope.launch {
+            ble.status.collect { status -> if (status != null) applyStatus(status) }
+        }
+    }
+
+    private fun applyStatus(status: LedProtocol.Status) {
+        _ui.update { current ->
+            current.copy(
+                zoneColors = current.zoneColors.toMutableMap().apply {
+                    this[LedProtocol.ZONE_1] = status.zone1Color
+                    this[LedProtocol.ZONE_2] = status.zone2Color
+                },
+                brightness = status.brightnessAll,
+                selectedEffect = status.effectOrMode.takeIf { it in 0..0x14 },
+                lastSyncedAtMillis = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    /** Mirrors the factory app: try to reconnect to whatever device was last used,
+     *  without making the user pick it again every time. Safe to call before Bluetooth
+     *  permission is granted - [LedBleManager.connect] just no-ops in that case. */
+    fun maybeAutoConnect() {
+        if (autoConnectSuppressed) return
+        if (_ui.value.connection !is LedConnectionState.Idle) return
+        val address = prefs.lastDeviceAddress ?: return
+        val name = prefs.lastDeviceName ?: address
+        connect(LedDevice(name = name, address = address), automatic = true)
+    }
+
+    fun cancelAutoConnect() {
+        ble.disconnect()
+        _ui.update { it.copy(isAutoConnecting = false) }
+    }
+
+    /** Call when the app becomes visible again. */
+    fun onAppForegrounded() {
+        autoConnectSuppressed = false
+        maybeAutoConnect()
+    }
+
+    /** Call when the app is no longer visible: tear down the GATT connection rather
+     *  than holding the light's Bluetooth module busy for a screen nobody's looking at. */
+    fun onAppBackgrounded() {
+        ble.stopScan()
+        disconnect()
+    }
+
+    fun startScan() = ble.startScan()
+
+    fun stopScan() = ble.stopScan()
+
+    fun connect(device: LedDevice, automatic: Boolean = false) {
+        autoConnectSuppressed = true
+        prefs.lastDeviceAddress = device.address
+        prefs.lastDeviceName = device.name
+        _ui.update {
+            it.copy(
+                lastSyncedAtMillis = null,
+                isAutoConnecting = automatic,
+                rememberedDeviceAddress = device.address,
+            )
+        }
+        ble.connect(device)
+    }
+
+    fun disconnect() {
+        ble.disconnect()
+        _ui.update { it.copy(isAutoConnecting = false, lastSyncedAtMillis = null) }
+    }
+
+    /** Disconnects (if connected) and stops auto-connect from ever picking this device
+     *  back up - unlike [disconnect], which just tears down the current session but
+     *  leaves the device remembered for next launch. */
+    fun forgetDevice() {
+        autoConnectSuppressed = true
+        prefs.lastDeviceAddress = null
+        prefs.lastDeviceName = null
+        disconnect()
+        _ui.update { it.copy(rememberedDeviceAddress = null) }
+    }
+
+    fun onPowerChange(on: Boolean) {
+        _ui.update { it.copy(power = on) }
+        ble.send(LedProtocol.power(on))
+    }
+
+    fun onZoneSelected(zone: String) {
+        _ui.update { it.copy(selectedZone = zone) }
+    }
+
+    fun onColorChange(red: Int, green: Int, blue: Int) {
+        val zone = _ui.value.selectedZone
+        _ui.update { it.copy(zoneColors = it.zoneColors + (zone to Triple(red, green, blue))) }
+        ble.send(LedProtocol.setColor(zone, red, green, blue))
+    }
+
+    fun onBrightnessChange(percent: Int) {
+        _ui.update { it.copy(brightness = percent) }
+        ble.send(LedProtocol.setBrightnessAll(percent))
+    }
+
+    fun onSpeedChange(percent: Int) {
+        _ui.update { it.copy(speed = percent) }
+        ble.send(LedProtocol.setSpeed(percent))
+    }
+
+    fun onEffectSelected(effectIndex: Int) {
+        _ui.update { it.copy(selectedEffect = effectIndex) }
+        ble.send(LedProtocol.effect(effectIndex))
+    }
+}

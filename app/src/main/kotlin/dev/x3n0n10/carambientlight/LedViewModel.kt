@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dev.x3n0n10.carambientlight.ble.LedBleManager
 import dev.x3n0n10.carambientlight.ble.LedConnectionState
 import dev.x3n0n10.carambientlight.ble.LedDevice
+import dev.x3n0n10.carambientlight.protocol.FactorySetup
 import dev.x3n0n10.carambientlight.protocol.LedProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +45,43 @@ data class LedUiState(
     val selectedZoneColor: Triple<Int, Int, Int> get() = zoneColors.getValue(selectedZone)
 }
 
+/**
+ * State for the installer-level setup screen (`FactoryActivity` in the decompiled
+ * app) - strip wiring config, DIP-switch emulation, mic sensitivity, key learning.
+ * Kept separate from [LedUiState] since it's a distinct screen with a lot of its own
+ * fields that the day-to-day Control screen never needs to recompose over.
+ *
+ * Strip counts/directions and [nineBitDip]/[dipCarType]/[dipFeatures] start at zero/
+ * false and are overwritten the moment the device reports its real values (see
+ * [LedViewModel.applyStripConfig]/[applyDipSwitchState]) - since unlike colour/
+ * brightness, sending a wrong count or DIP bit before hearing from the device could
+ * send a value that doesn't match what's really configured.
+ */
+data class FactorySetupUiState(
+    val isNewStyleHardware: Boolean = false,
+    val mainCount: Int = 0,
+    val mainReversed: Boolean = false,
+    val secondaryCount: Int = 0,
+    val secondaryReversed: Boolean = false,
+    val frontCount: Int = 0,
+    /** The single front toggle on old-style hardware, or the left half on new-style. */
+    val frontReversed: Boolean = false,
+    val frontRightReversed: Boolean = false,
+    val rearCount: Int = 0,
+    /** The single rear toggle on old-style hardware, or the left half on new-style. */
+    val rearReversed: Boolean = false,
+    val rearRightReversed: Boolean = false,
+    val hasReceivedStripConfig: Boolean = false,
+    val micHighSensitivity: Boolean = false,
+    /** Which key-learning slot (0-3) is currently mid-attempt, or null if none - lets
+     *  the UI show "learning…" against the specific slot the user just triggered. */
+    val learningSlot: Int? = null,
+    val learnResult: FactorySetup.LearnResult? = null,
+    val nineBitDip: Boolean = false,
+    val dipCarType: List<Boolean> = List(9) { false },
+    val dipFeatures: List<Boolean> = List(8) { false },
+)
+
 class LedViewModel(application: Application) : AndroidViewModel(application) {
 
     private val ble = LedBleManager(application)
@@ -61,6 +99,9 @@ class LedViewModel(application: Application) : AndroidViewModel(application) {
         ),
     )
     val ui: StateFlow<LedUiState> = _ui.asStateFlow()
+
+    private val _factorySetup = MutableStateFlow(FactorySetupUiState())
+    val factorySetup: StateFlow<FactorySetupUiState> = _factorySetup.asStateFlow()
 
     val isBluetoothAvailable: Boolean get() = ble.isBluetoothAvailable
     val isBluetoothEnabled: Boolean get() = ble.isBluetoothEnabled
@@ -85,6 +126,43 @@ class LedViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ble.status.collect { status -> if (status != null) applyStatus(status) }
         }
+        viewModelScope.launch {
+            ble.stripConfig.collect { config -> if (config != null) applyStripConfig(config) }
+        }
+        viewModelScope.launch {
+            ble.dipSwitchState.collect { state -> if (state != null) applyDipSwitchState(state) }
+        }
+        viewModelScope.launch {
+            ble.micSensitivity.collect { high -> if (high != null) _factorySetup.update { it.copy(micHighSensitivity = high) } }
+        }
+        viewModelScope.launch {
+            ble.learnResult.collect { result ->
+                if (result != null) _factorySetup.update { it.copy(learnResult = result, learningSlot = null) }
+            }
+        }
+    }
+
+    private fun applyStripConfig(config: FactorySetup.StripConfig) {
+        _factorySetup.update {
+            it.copy(
+                isNewStyleHardware = config.isNewStyle,
+                mainCount = config.mainCount,
+                mainReversed = config.mainReversed,
+                secondaryCount = config.secondaryCount,
+                secondaryReversed = config.secondaryReversed,
+                frontCount = config.frontCount,
+                frontReversed = config.frontReversed,
+                frontRightReversed = config.frontRightReversed,
+                rearCount = config.rearCount,
+                rearReversed = config.rearReversed,
+                rearRightReversed = config.rearRightReversed,
+                hasReceivedStripConfig = true,
+            )
+        }
+    }
+
+    private fun applyDipSwitchState(state: FactorySetup.DipSwitchState) {
+        _factorySetup.update { it.copy(nineBitDip = state.nineBit, dipCarType = state.carType, dipFeatures = state.features) }
     }
 
     private fun applyStatus(status: LedProtocol.Status) {
@@ -203,5 +281,115 @@ class LedViewModel(application: Application) : AndroidViewModel(application) {
     fun onEffectSelected(effectIndex: Int) {
         _ui.update { it.copy(selectedEffect = effectIndex) }
         ble.send(LedProtocol.effect(effectIndex))
+    }
+
+    // ---- Installer/setup screen ----
+
+    /** Call on opening the setup screen: resets to a blank/"not yet heard from device"
+     *  state (any previous session's values would otherwise flash briefly on screen)
+     *  and brackets the session with the device as the decompiled app does. */
+    fun enterFactorySetup() {
+        _factorySetup.value = FactorySetupUiState()
+        ble.send(LedProtocol.enterFactorySetup())
+    }
+
+    fun exitFactorySetup() {
+        ble.send(LedProtocol.exitFactorySetup())
+    }
+
+    fun onFactoryReset() {
+        ble.send(LedProtocol.factoryReset())
+    }
+
+    fun onStripCountChange(strip: FactorySetup.Strip, count: Int) {
+        _factorySetup.update {
+            when (strip) {
+                FactorySetup.Strip.MAIN -> it.copy(mainCount = count)
+                FactorySetup.Strip.SECONDARY -> it.copy(secondaryCount = count)
+                FactorySetup.Strip.FRONT -> it.copy(frontCount = count)
+                FactorySetup.Strip.REAR -> it.copy(rearCount = count)
+            }
+        }
+        ble.send(FactorySetup.stripCount(strip, count))
+    }
+
+    fun onMainDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(mainReversed = reversed) }
+        ble.send(FactorySetup.mainDirection(reversed))
+    }
+
+    fun onSecondaryDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(secondaryReversed = reversed) }
+        ble.send(FactorySetup.secondaryDirection(reversed))
+    }
+
+    /** On old-style hardware this is the single front toggle; on new-style, the left half. */
+    fun onFrontDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(frontReversed = reversed) }
+        val isNewStyle = _factorySetup.value.isNewStyleHardware
+        ble.send(if (isNewStyle) FactorySetup.frontLeftDirection(reversed) else FactorySetup.frontDirection(reversed))
+    }
+
+    /** New-style hardware only. */
+    fun onFrontRightDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(frontRightReversed = reversed) }
+        ble.send(FactorySetup.frontRightDirection(reversed))
+    }
+
+    /** On old-style hardware this is the single rear toggle; on new-style, the left half. */
+    fun onRearDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(rearReversed = reversed) }
+        val isNewStyle = _factorySetup.value.isNewStyleHardware
+        ble.send(if (isNewStyle) FactorySetup.rearLeftDirection(reversed) else FactorySetup.rearDirection(reversed))
+    }
+
+    /** New-style hardware only. */
+    fun onRearRightDirectionChange(reversed: Boolean) {
+        _factorySetup.update { it.copy(rearRightReversed = reversed) }
+        ble.send(FactorySetup.rearRightDirection(reversed))
+    }
+
+    fun onMicSensitivityChange(highSensitivity: Boolean) {
+        _factorySetup.update { it.copy(micHighSensitivity = highSensitivity) }
+        ble.send(FactorySetup.micSensitivity(highSensitivity))
+    }
+
+    fun onKeyLearningTriggered(slot: Int) {
+        _factorySetup.update { it.copy(learningSlot = slot, learnResult = null) }
+        ble.send(FactorySetup.keyLearning(slot))
+    }
+
+    fun onShowStyleTest(test: FactorySetup.ShowStyleTest) {
+        ble.send(FactorySetup.showStyleTest(test))
+    }
+
+    fun onDoorSwapSelected(option: Int) {
+        ble.send(FactorySetup.doorSwap(option))
+    }
+
+    fun onDipNineBitChange(nineBit: Boolean) {
+        val carType = resizeBitList(_factorySetup.value.dipCarType, if (nineBit) 9 else 8)
+        _factorySetup.update { it.copy(nineBitDip = nineBit, dipCarType = carType) }
+        sendDipSwitch()
+    }
+
+    fun onDipCarTypeToggle(index: Int, value: Boolean) {
+        _factorySetup.update { it.copy(dipCarType = it.dipCarType.toMutableList().also { list -> list[index] = value }) }
+        sendDipSwitch()
+    }
+
+    fun onDipFeatureToggle(index: Int, value: Boolean) {
+        _factorySetup.update { it.copy(dipFeatures = it.dipFeatures.toMutableList().also { list -> list[index] = value }) }
+        sendDipSwitch()
+    }
+
+    private fun resizeBitList(bits: List<Boolean>, size: Int): List<Boolean> =
+        List(size) { i -> bits.getOrElse(i) { false } }
+
+    /** DIP-switch positions all pack into one command, so every single toggle re-sends
+     *  the whole current bit pattern - matching the decompiled app's own `updateNumber()`. */
+    private fun sendDipSwitch() {
+        val state = _factorySetup.value
+        ble.send(FactorySetup.dipSwitch(state.nineBitDip, state.dipCarType, state.dipFeatures))
     }
 }

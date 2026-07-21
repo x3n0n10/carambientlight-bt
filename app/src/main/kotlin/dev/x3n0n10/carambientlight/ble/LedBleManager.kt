@@ -15,6 +15,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import dev.x3n0n10.carambientlight.protocol.FactorySetup
 import dev.x3n0n10.carambientlight.protocol.LedProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +67,21 @@ class LedBleManager(context: Context) {
     /** Live device state read back from status notifications - lets the UI reflect what
      *  the light is actually doing instead of only ever showing what this app last sent. */
     val status: StateFlow<LedProtocol.Status?> = _status.asStateFlow()
+
+    private val _learnResult = MutableStateFlow<FactorySetup.LearnResult?>(null)
+    /** Result of the most recent [FactorySetup.keyLearning] attempt. */
+    val learnResult: StateFlow<FactorySetup.LearnResult?> = _learnResult.asStateFlow()
+
+    private val _stripConfig = MutableStateFlow<FactorySetup.StripConfig?>(null)
+    /** Live strip counts/directions, read back so the installer screen shows real
+     *  values instead of blindly overwriting whatever's currently configured. */
+    val stripConfig: StateFlow<FactorySetup.StripConfig?> = _stripConfig.asStateFlow()
+
+    private val _dipSwitchState = MutableStateFlow<FactorySetup.DipSwitchState?>(null)
+    val dipSwitchState: StateFlow<FactorySetup.DipSwitchState?> = _dipSwitchState.asStateFlow()
+
+    private val _micSensitivity = MutableStateFlow<Boolean?>(null)
+    val micSensitivity: StateFlow<Boolean?> = _micSensitivity.asStateFlow()
 
     private val _discoveredDevices = MutableStateFlow<List<LedDevice>>(emptyList())
     val discoveredDevices: StateFlow<List<LedDevice>> = _discoveredDevices.asStateFlow()
@@ -121,7 +137,7 @@ class LedBleManager(context: Context) {
         val attemptId = ++connectAttemptId
         closeQuietly()
         _state.value = LedConnectionState.Connecting(target)
-        _status.value = null
+        clearLiveState()
         val currentAdapter = adapter
         if (currentAdapter == null) {
             _state.value = LedConnectionState.Failed(target, "No Bluetooth adapter")
@@ -189,7 +205,25 @@ class LedBleManager(context: Context) {
         override fun onCharacteristicChanged(bluetoothGatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
             if (isStale()) return
             for (frame in LedProtocol.decodeFrames(value)) {
-                LedProtocol.parseStatus(frame)?.let { _status.value = it }
+                if (frame.isEmpty()) continue
+                when (frame[0].toInt() and 0xFF) {
+                    LedProtocol.ResponseId.LIGHT_STATUS,
+                    LedProtocol.ResponseId.LIGHT_STATUS_NEW,
+                    LedProtocol.ResponseId.STATUS_NEW_2,
+                    -> LedProtocol.parseStatus(frame)?.let { _status.value = it }
+
+                    LedProtocol.ResponseId.LIGHT_LEARN -> FactorySetup.parseLearnResult(frame)?.let { _learnResult.value = it }
+
+                    LedProtocol.ResponseId.LIGHT_WATER,
+                    LedProtocol.ResponseId.LIGHT_WATER_2,
+                    -> FactorySetup.parseStripConfig(frame)?.let { _stripConfig.value = it }
+
+                    LedProtocol.ResponseId.LIGHT_NUMBER,
+                    LedProtocol.ResponseId.LIGHT_DIP_9BIT,
+                    -> FactorySetup.parseDipSwitchState(frame)?.let { _dipSwitchState.value = it }
+
+                    LedProtocol.ResponseId.LIGHT_RESULT -> FactorySetup.parseMicSensitivity(frame)?.let { _micSensitivity.value = it }
+                }
             }
         }
     }
@@ -210,7 +244,17 @@ class LedBleManager(context: Context) {
         connectAttemptId++ // invalidate any in-flight connect attempt
         closeQuietly()
         _state.value = LedConnectionState.Idle
+        clearLiveState()
+    }
+
+    /** Clears everything read back from the device - a new connection (possibly to a
+     *  different unit entirely) shouldn't start from stale state. */
+    private fun clearLiveState() {
         _status.value = null
+        _learnResult.value = null
+        _stripConfig.value = null
+        _dipSwitchState.value = null
+        _micSensitivity.value = null
     }
 
     @SuppressLint("MissingPermission")

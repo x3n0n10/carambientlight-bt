@@ -9,9 +9,11 @@ import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import dev.x3n0n10.carambientlight.ble.LedConnectionState
 import dev.x3n0n10.carambientlight.ble.LedDevice
+import dev.x3n0n10.carambientlight.protocol.FactorySetup
 import dev.x3n0n10.carambientlight.protocol.LedProtocol
 import dev.x3n0n10.carambientlight.ui.screens.ConnectScreen
 import dev.x3n0n10.carambientlight.ui.screens.ControlScreen
+import dev.x3n0n10.carambientlight.ui.screens.FactorySetupScreen
 import dev.x3n0n10.carambientlight.ui.screens.SettingsScreen
 import dev.x3n0n10.carambientlight.ui.theme.CarAmbientLightTheme
 import org.junit.Rule
@@ -194,6 +196,7 @@ class ScreenshotTest {
                     selectedZone = LedProtocol.ZONE_1,
                     zonesEnabled = LedProtocol.ZONES.associateWith { true },
                     onZoneEnabledChange = { _, _ -> },
+                    onOpenFactorySetup = {},
                 )
             }
         }
@@ -207,6 +210,71 @@ class ScreenshotTest {
                     selectedZone = LedProtocol.ZONE_1,
                     zonesEnabled = mapOf(LedProtocol.ZONE_1 to true, LedProtocol.ZONE_2 to false, LedProtocol.ZONE_3 to true),
                     onZoneEnabledChange = { _, _ -> },
+                    onOpenFactorySetup = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun factorySetupScreen_oldStyleHardware() {
+        paparazzi.snapshot {
+            AppRoot {
+                FactorySetupScreen(
+                    state = FactorySetupUiState(
+                        isNewStyleHardware = false,
+                        mainCount = 144,
+                        secondaryCount = 60,
+                        frontCount = 45,
+                        frontReversed = true,
+                        rearCount = 200,
+                        hasReceivedStripConfig = true,
+                        micHighSensitivity = true,
+                        learnResult = FactorySetup.LearnResult.SUCCESS,
+                        dipCarType = List(9) { it % 2 == 0 },
+                        dipFeatures = List(8) { it % 3 == 0 },
+                    ),
+                    onStripCountChange = { _, _ -> },
+                    onMainDirectionChange = {},
+                    onSecondaryDirectionChange = {},
+                    onFrontDirectionChange = {},
+                    onFrontRightDirectionChange = {},
+                    onRearDirectionChange = {},
+                    onRearRightDirectionChange = {},
+                    onMicSensitivityChange = {},
+                    onKeyLearningTriggered = {},
+                    onShowStyleTest = {},
+                    onDoorSwapSelected = {},
+                    onDipNineBitChange = {},
+                    onDipCarTypeToggle = { _, _ -> },
+                    onDipFeatureToggle = { _, _ -> },
+                    onFactoryReset = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun factorySetupScreen_newStyleHardware_notYetSynced() {
+        paparazzi.snapshot {
+            AppRoot {
+                FactorySetupScreen(
+                    state = FactorySetupUiState(isNewStyleHardware = true),
+                    onStripCountChange = { _, _ -> },
+                    onMainDirectionChange = {},
+                    onSecondaryDirectionChange = {},
+                    onFrontDirectionChange = {},
+                    onFrontRightDirectionChange = {},
+                    onRearDirectionChange = {},
+                    onRearRightDirectionChange = {},
+                    onMicSensitivityChange = {},
+                    onKeyLearningTriggered = {},
+                    onShowStyleTest = {},
+                    onDoorSwapSelected = {},
+                    onDipNineBitChange = {},
+                    onDipCarTypeToggle = { _, _ -> },
+                    onDipFeatureToggle = { _, _ -> },
+                    onFactoryReset = {},
                 )
             }
         }

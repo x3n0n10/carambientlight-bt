@@ -10,11 +10,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.x3n0n10.carambientlight.ble.LedConnectionState
 import dev.x3n0n10.carambientlight.ui.screens.ConnectScreen
 import dev.x3n0n10.carambientlight.ui.screens.ControlScreen
+import dev.x3n0n10.carambientlight.ui.screens.FactorySetupScreen
 import dev.x3n0n10.carambientlight.ui.screens.SettingsScreen
 import dev.x3n0n10.carambientlight.ui.theme.CarAmbientLightTheme
 
@@ -64,7 +68,7 @@ private val BLUETOOTH_PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, 
 private fun hasBluetoothPermissions(context: Context): Boolean =
     BLUETOOTH_PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-private enum class AppScreen { Main, Settings }
+private enum class AppScreen { Main, Settings, FactorySetup }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,7 +76,18 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
     val context = LocalContext.current
     var hasPermission by remember { mutableStateOf(hasBluetoothPermissions(context)) }
     var screen by rememberSaveable { mutableStateOf(AppScreen.Main) }
-    BackHandler(enabled = screen == AppScreen.Settings) { screen = AppScreen.Main }
+    var showFactorySetupWarning by remember { mutableStateOf(false) }
+    val factorySetup by viewModel.factorySetup.collectAsStateWithLifecycle()
+
+    BackHandler(enabled = screen != AppScreen.Main) {
+        when (screen) {
+            AppScreen.FactorySetup -> {
+                viewModel.exitFactorySetup()
+                screen = AppScreen.Settings
+            }
+            else -> screen = AppScreen.Main
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -104,10 +119,23 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(if (screen == AppScreen.Settings) "Settings" else topBarTitle(ui.connection)) },
+                title = {
+                    Text(
+                        when (screen) {
+                            AppScreen.Settings -> "Settings"
+                            AppScreen.FactorySetup -> "Installer Setup"
+                            AppScreen.Main -> topBarTitle(ui.connection)
+                        },
+                    )
+                },
                 navigationIcon = {
-                    if (screen == AppScreen.Settings) {
-                        IconButton(onClick = { screen = AppScreen.Main }) {
+                    if (screen != AppScreen.Main) {
+                        IconButton(
+                            onClick = {
+                                if (screen == AppScreen.FactorySetup) viewModel.exitFactorySetup()
+                                screen = if (screen == AppScreen.FactorySetup) AppScreen.Settings else AppScreen.Main
+                            },
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     }
@@ -137,6 +165,25 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
                     selectedZone = ui.selectedZone,
                     zonesEnabled = ui.zonesEnabled,
                     onZoneEnabledChange = viewModel::onZoneEnabledChange,
+                    onOpenFactorySetup = { showFactorySetupWarning = true },
+                )
+                screen == AppScreen.FactorySetup -> FactorySetupScreen(
+                    state = factorySetup,
+                    onStripCountChange = viewModel::onStripCountChange,
+                    onMainDirectionChange = viewModel::onMainDirectionChange,
+                    onSecondaryDirectionChange = viewModel::onSecondaryDirectionChange,
+                    onFrontDirectionChange = viewModel::onFrontDirectionChange,
+                    onFrontRightDirectionChange = viewModel::onFrontRightDirectionChange,
+                    onRearDirectionChange = viewModel::onRearDirectionChange,
+                    onRearRightDirectionChange = viewModel::onRearRightDirectionChange,
+                    onMicSensitivityChange = viewModel::onMicSensitivityChange,
+                    onKeyLearningTriggered = viewModel::onKeyLearningTriggered,
+                    onShowStyleTest = viewModel::onShowStyleTest,
+                    onDoorSwapSelected = viewModel::onDoorSwapSelected,
+                    onDipNineBitChange = viewModel::onDipNineBitChange,
+                    onDipCarTypeToggle = viewModel::onDipCarTypeToggle,
+                    onDipFeatureToggle = viewModel::onDipFeatureToggle,
+                    onFactoryReset = viewModel::onFactoryReset,
                 )
                 ui.isConnected -> ControlScreen(
                     state = ui,
@@ -164,6 +211,33 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
                 )
             }
         }
+    }
+
+    if (showFactorySetupWarning) {
+        AlertDialog(
+            onDismissRequest = { showFactorySetupWarning = false },
+            title = { Text("Installer-level settings") },
+            text = {
+                Text(
+                    "These reconfigure how the light's hardware is wired up - strip " +
+                        "lengths, wiring direction, DIP-switch-equivalent car config. " +
+                        "Nothing here can damage the device, but a wrong value can make " +
+                        "effects look wrong until corrected.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFactorySetupWarning = false
+                        viewModel.enterFactorySetup()
+                        screen = AppScreen.FactorySetup
+                    },
+                ) { Text("Continue") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showFactorySetupWarning = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

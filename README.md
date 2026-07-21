@@ -126,12 +126,21 @@ Zones (labelled "Zone 1/2/3" in the color section) map to whatever the device ca
 internally - single-strip kits only respond to Zone 1; try the others if you have a
 multi-zone kit and nothing in Zone 1 seems to affect a given strip.
 
+Settings (gear icon) also has an **Installer Setup** screen - the same strip-wiring/DIP-switch/
+key-learning/factory-reset settings the official app hides behind a fake PIN screen (see
+[PROTOCOL.md](PROTOCOL.md#installersetup-commands)), here behind an honest warning dialog
+instead. Not needed for day-to-day use - it's there for the initial install, or if you
+suspect a strip's pixel count or wiring direction is misconfigured.
+
 ## Contributing back
 
-This covers what the official app exposes for: power, per-zone RGB colour, brightness,
-effect speed, and the 21 built-in animated effects. Not covered: the custom 8-colour
-palette command, the music-reactive "symphony" mode, and a large set of factory/setup
-commands (car-type profiles, DIP-switch config, firmware update). If you want one of those
+This covers what the official app exposes for day-to-day use (power, per-zone RGB colour,
+brightness, effect speed, the 21 built-in animated effects) and for initial setup (strip
+counts/directions, DIP switches, key learning, self-test, factory reset). Not covered: the
+custom 8-colour palette command, the music-reactive "symphony" mode, and firmware OTA
+updates (that one depends entirely on the official app's own cloud API for firmware files,
+which this project has no access to, and writes raw bytes to flash with no safety net - not
+worth the risk for a feature nobody could actually use without it). If you want one of those
 and can help pin down its exact byte format (either from further static analysis or a live
 capture), please open an issue/PR.
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ fun SettingsScreen(
     selectedZone: String,
     zonesEnabled: Map<String, Boolean>,
     onZoneEnabledChange: (zone: String, enabled: Boolean) -> Unit,
+    onOpenFactorySetup: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(24.dp)) {
         SettingsSectionLabel("Zones")
@@ -50,6 +52,16 @@ fun SettingsScreen(
             }
             HorizontalDivider()
         }
+
+        Spacer(Modifier.height(28.dp))
+        SettingsSectionLabel("Installer setup")
+        SettingsRow(
+            title = "Strip config, DIP switches, key learning…",
+            description = "Hardware-level settings for installing/wiring the light - not needed day to day.",
+        ) {
+            OutlinedButton(onClick = onOpenFactorySetup) { Text("Open") }
+        }
+        HorizontalDivider()
     }
 }
 

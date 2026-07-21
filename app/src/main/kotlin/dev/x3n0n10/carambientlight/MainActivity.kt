@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -18,12 +19,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +41,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.x3n0n10.carambientlight.ble.LedConnectionState
 import dev.x3n0n10.carambientlight.ui.screens.ConnectScreen
 import dev.x3n0n10.carambientlight.ui.screens.ControlScreen
+import dev.x3n0n10.carambientlight.ui.screens.SettingsScreen
 import dev.x3n0n10.carambientlight.ui.theme.CarAmbientLightTheme
 
 class MainActivity : ComponentActivity() {
@@ -59,11 +64,15 @@ private val BLUETOOTH_PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, 
 private fun hasBluetoothPermissions(context: Context): Boolean =
     BLUETOOTH_PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+private enum class AppScreen { Main, Settings }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
     val context = LocalContext.current
     var hasPermission by remember { mutableStateOf(hasBluetoothPermissions(context)) }
+    var screen by rememberSaveable { mutableStateOf(AppScreen.Main) }
+    BackHandler(enabled = screen == AppScreen.Settings) { screen = AppScreen.Main }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -95,14 +104,26 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(topBarTitle(ui.connection)) },
+                title = { Text(if (screen == AppScreen.Settings) "Settings" else topBarTitle(ui.connection)) },
+                navigationIcon = {
+                    if (screen == AppScreen.Settings) {
+                        IconButton(onClick = { screen = AppScreen.Main }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
                 actions = {
-                    if (ui.isConnected) {
-                        IconButton(onClick = { viewModel.disconnect() }) {
-                            Icon(
-                                ImageVector.vectorResource(R.drawable.ic_bluetooth_disabled),
-                                contentDescription = "Disconnect",
-                            )
+                    if (screen == AppScreen.Main) {
+                        if (ui.isConnected) {
+                            IconButton(onClick = { viewModel.disconnect() }) {
+                                Icon(
+                                    ImageVector.vectorResource(R.drawable.ic_bluetooth_disabled),
+                                    contentDescription = "Disconnect",
+                                )
+                            }
+                        }
+                        IconButton(onClick = { screen = AppScreen.Settings }) {
+                            Icon(ImageVector.vectorResource(R.drawable.ic_settings), contentDescription = "Settings")
                         }
                     }
                 },
@@ -111,8 +132,13 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
         },
     ) { padding ->
         Surface(modifier = Modifier.padding(padding)) {
-            if (ui.isConnected) {
-                ControlScreen(
+            when {
+                screen == AppScreen.Settings -> SettingsScreen(
+                    selectedZone = ui.selectedZone,
+                    zonesEnabled = ui.zonesEnabled,
+                    onZoneEnabledChange = viewModel::onZoneEnabledChange,
+                )
+                ui.isConnected -> ControlScreen(
                     state = ui,
                     onPowerChange = viewModel::onPowerChange,
                     onZoneSelected = viewModel::onZoneSelected,
@@ -121,8 +147,7 @@ fun CarAmbientLightApp(viewModel: LedViewModel, ui: LedUiState) {
                     onSpeedChange = viewModel::onSpeedChange,
                     onEffectSelected = viewModel::onEffectSelected,
                 )
-            } else {
-                ConnectScreen(
+                else -> ConnectScreen(
                     devices = ui.discoveredDevices,
                     isScanning = ui.isScanning,
                     connectionState = ui.connection,

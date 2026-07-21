@@ -67,9 +67,11 @@ fun ControlScreen(
             if (LedProtocol.ZONES.size > 1) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     LedProtocol.ZONES.forEachIndexed { index, zone ->
+                        val isSelected = state.selectedZone == zone
                         SegmentedButton(
-                            selected = state.selectedZone == zone,
+                            selected = isSelected,
                             onClick = { onZoneSelected(zone) },
+                            enabled = isSelected || state.zonesEnabled.getOrElse(zone) { true },
                             shape = SegmentedButtonDefaults.itemShape(index, LedProtocol.ZONES.size),
                         ) {
                             Text("Zone ${index + 1}")

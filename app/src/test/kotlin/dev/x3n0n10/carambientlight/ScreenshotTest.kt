@@ -12,6 +12,7 @@ import dev.x3n0n10.carambientlight.ble.LedDevice
 import dev.x3n0n10.carambientlight.protocol.LedProtocol
 import dev.x3n0n10.carambientlight.ui.screens.ConnectScreen
 import dev.x3n0n10.carambientlight.ui.screens.ControlScreen
+import dev.x3n0n10.carambientlight.ui.screens.SettingsScreen
 import dev.x3n0n10.carambientlight.ui.theme.CarAmbientLightTheme
 import org.junit.Rule
 import org.junit.Test
@@ -161,6 +162,51 @@ class ScreenshotTest {
                     onBrightnessChange = {},
                     onSpeedChange = {},
                     onEffectSelected = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun controlScreen_withDisabledZone_isGreyedOut() {
+        paparazzi.snapshot {
+            AppRoot {
+                ControlScreen(
+                    state = sampleControlState.copy(
+                        zonesEnabled = mapOf(LedProtocol.ZONE_1 to true, LedProtocol.ZONE_2 to false, LedProtocol.ZONE_3 to true),
+                    ),
+                    onPowerChange = {},
+                    onZoneSelected = {},
+                    onColorChange = { _, _, _ -> },
+                    onBrightnessChange = {},
+                    onSpeedChange = {},
+                    onEffectSelected = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun settingsScreen_allZonesEnabled() {
+        paparazzi.snapshot {
+            AppRoot {
+                SettingsScreen(
+                    selectedZone = LedProtocol.ZONE_1,
+                    zonesEnabled = LedProtocol.ZONES.associateWith { true },
+                    onZoneEnabledChange = { _, _ -> },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun settingsScreen_withDisabledZone() {
+        paparazzi.snapshot {
+            AppRoot {
+                SettingsScreen(
+                    selectedZone = LedProtocol.ZONE_1,
+                    zonesEnabled = mapOf(LedProtocol.ZONE_1 to true, LedProtocol.ZONE_2 to false, LedProtocol.ZONE_3 to true),
+                    onZoneEnabledChange = { _, _ -> },
                 )
             }
         }

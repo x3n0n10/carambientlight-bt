@@ -31,6 +31,10 @@ data class LedUiState(
     val brightness: Int = 100,
     val speed: Int = 50,
     val selectedEffect: Int? = null,
+    /** Local-only "enable zone" gate (see [LedPrefs.isZoneEnabled]) - a disabled zone
+     *  can't be selected on the control screen; the currently selected zone can never
+     *  be disabled (enforced by disabling its own toggle in settings). */
+    val zonesEnabled: Map<String, Boolean> = LedProtocol.ZONES.associateWith { true },
     /** Wall-clock time of the last status notification the device sent us, or null if
      *  none yet this session - purely informational (this app never gates editing on
      *  it, unlike a device where blindly overwriting real state would be destructive). */
@@ -50,7 +54,12 @@ class LedViewModel(application: Application) : AndroidViewModel(application) {
      *  the app is reopened, not keep retrying. */
     private var autoConnectSuppressed = false
 
-    private val _ui = MutableStateFlow(LedUiState(rememberedDeviceAddress = prefs.lastDeviceAddress))
+    private val _ui = MutableStateFlow(
+        LedUiState(
+            rememberedDeviceAddress = prefs.lastDeviceAddress,
+            zonesEnabled = LedProtocol.ZONES.associateWith { prefs.isZoneEnabled(it) },
+        ),
+    )
     val ui: StateFlow<LedUiState> = _ui.asStateFlow()
 
     val isBluetoothAvailable: Boolean get() = ble.isBluetoothAvailable
@@ -161,7 +170,18 @@ class LedViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onZoneSelected(zone: String) {
+        // The zone chip is already disabled in the UI for a disabled zone; guard here
+        // too rather than trusting that alone.
+        if (_ui.value.zonesEnabled[zone] == false) return
         _ui.update { it.copy(selectedZone = zone) }
+    }
+
+    /** No-ops for the currently selected zone - its own toggle is disabled in the
+     *  settings UI, but this guards the state update too in case of a stale click. */
+    fun onZoneEnabledChange(zone: String, enabled: Boolean) {
+        if (zone == _ui.value.selectedZone) return
+        prefs.setZoneEnabled(zone, enabled)
+        _ui.update { it.copy(zonesEnabled = it.zonesEnabled + (zone to enabled)) }
     }
 
     fun onColorChange(red: Int, green: Int, blue: Int) {
